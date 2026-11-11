@@ -361,7 +361,10 @@ c     declarations.
 c-----------------------------------------------------------------------
       SUBROUTINE ode_output_monitor
 
-      REAL(r8) :: logpsi1,logpsi2,crit,fac,
+      INTEGER :: ibis
+      INTEGER, PARAMETER :: nbis=30
+      REAL(r8), PARAMETER :: root_tol=1e-4_r8
+      REAL(r8) :: logpsi1,logpsi2,crit,fac,fac_a,fac_b,crit_a,crit_b,
      $     psi_med,crit_med,q_med,singfac_med,logpsi1_med,logpsi2_med
       REAL(r8), SAVE :: crit_save=0,psi_save=0,dpsi
       COMPLEX(r8), DIMENSION(mpert,msol,2) :: u_med
@@ -377,16 +380,33 @@ c-----------------------------------------------------------------------
       CALL ode_output_get_crit(psifac,u,q,singfac,logpsi1,logpsi2,crit)
 c-----------------------------------------------------------------------
 c     check for zero crossing.
+c     crit is the eigenvalue of smallest magnitude, so its sign changes
+c     at a root or where two eigenvalues of opposite sign swap. bisect
+c     the interpolated solution over the step: only at a root does
+c     crit tend to zero.
 c-----------------------------------------------------------------------
       IF(crit*crit_save < 0)THEN
-         fac=crit/(crit-crit_save)
-         psi_med=psifac-fac*(psifac-psi_save)
+         fac_a=0
+         fac_b=1
+         crit_a=crit_save
+         crit_b=crit
+         DO ibis=1,nbis
+            fac=(fac_a+fac_b)/2
+            psi_med=psi_save+fac*(psifac-psi_save)
+            u_med=u_save+fac*(u-u_save)
+            CALL ode_output_get_crit(psi_med,u_med,q_med,singfac_med,
+     $           logpsi1_med,logpsi2_med,crit_med)
+            IF(crit_med*crit_a < 0)THEN
+               fac_b=fac
+               crit_b=crit_med
+            ELSE
+               fac_a=fac
+               crit_a=crit_med
+            ENDIF
+         ENDDO
          dpsi=psi_med-psi_save
-         u_med=u-fac*(u-u_save)
-         CALL ode_output_get_crit(psi_med,u_med,q_med,singfac_med,
-     $        logpsi1_med,logpsi2_med,crit_med)
-         IF((crit_med-crit)*(crit_med-crit_save) < 0 .AND.
-     $        ABS(crit_med) < .5*MIN(ABS(crit),ABS(crit_save)))THEN
+         IF(MAX(ABS(crit_a),ABS(crit_b)) <
+     $        root_tol*MAX(ABS(crit),ABS(crit_save)))THEN
             WRITE(term_unit,20)
      $           "Zero crossing at psi =",psi_med,", q =",q_med
             WRITE(out_unit,20)
