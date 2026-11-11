@@ -1118,6 +1118,9 @@ c-----------------------------------------------------------------------
                IF(.NOT. test)fixfac(ksol,jsol)
      $              =-u(kpert,jsol,1)/u(kpert,ksol,1)
                u(:,jsol,:)=u(:,jsol,:)+u(:,ksol,:)*fixfac(ksol,jsol)
+c     keep the previous step in the same basis for ode_output_monitor.
+               IF(.NOT. test)u_save(:,jsol,:)=u_save(:,jsol,:)
+     $              +u_save(:,ksol,:)*fixfac(ksol,jsol)
                IF(.NOT. test)u(kpert,jsol,1)=0
             ENDIF
          ENDDO
@@ -1140,6 +1143,8 @@ c-----------------------------------------------------------------------
                   IF(.NOT. test)fixfac(ksol,jsol)
      $                 =-u(kpert,jsol,2)/u(kpert,ksol,2)
                   u(:,jsol,:)=u(:,jsol,:)+u(:,ksol,:)*fixfac(ksol,jsol)
+                  IF(.NOT. test)u_save(:,jsol,:)=u_save(:,jsol,:)
+     $                 +u_save(:,ksol,:)*fixfac(ksol,jsol)
                   IF(.NOT. test)u(kpert,jsol,2)=0
                ENDIF
             ENDDO
