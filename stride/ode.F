@@ -19,6 +19,10 @@ c     10. ode_pseudo_inv.
 c     11. ode_nojac.
 c     12. ode_itime.
 c     13. ode_etime.
+c     14. ode_zero_crossings.
+c     15. ode_focal_step.
+c     16. ode_nneg.
+c     17. ode_revals.
 c-----------------------------------------------------------------------
 c     subprogram 0. ode_mod.
 c     module declarations.
@@ -51,6 +55,8 @@ c-----------------------------------------------------------------------
       INTEGER :: nIntervalsTot=33
       !Variables used in dcon.f.
       INTEGER :: ising,nzero
+      !Zero crossings of each interval's principal solution.
+      INTEGER, DIMENSION(:), ALLOCATABLE :: nFocal
       REAL(r8) :: singfac_max=1e-4
       !Delta_prime variable
       COMPLEX(r8), DIMENSION(:,:), ALLOCATABLE :: delta_prime_mat
@@ -58,6 +64,7 @@ c-----------------------------------------------------------------------
       LOGICAL :: asymp_at_sing
       LOGICAL :: integrate_riccati
       LOGICAL :: calc_delta_prime
+      LOGICAL :: calc_nzero = .FALSE.
       LOGICAL :: kill_big_soln_for_ideal_dW
       LOGICAL :: calc_dp_with_vac
 
@@ -112,6 +119,9 @@ c-----------------------------------------------------------------------
          !To invert non-Id fundamental matrices
          INTEGER, DIMENSION(2*mpert) :: ipiv
          COMPLEX(r8), DIMENSION(2*mpert,2*mpert) :: uFMInv
+         !Previous step of the principal solution (ode_focal_step)
+         INTEGER :: nnegSave
+         COMPLEX(r8), DIMENSION(2*mpert,mpert) :: uHatSave
          COMPLEX(r8), DIMENSION(2*mpert) :: uwork
          COMPLEX(r8), DIMENSION(:,:), ALLOCATABLE :: identityMat
 
@@ -171,12 +181,13 @@ c-----------------------------------------------------------------------
          ALLOCATE(uFM_all(2*mpert,2*mpert,nIntervals),
      $        uFM_sing_inv(2*mpert,2*mpert,msing,2),
      $        uFM_sing_init(2*mpert,2*mpert,msing,2))
-         ALLOCATE(u(mpert,mpert,2))
+         ALLOCATE(u(mpert,mpert,2),nFocal(nIntervals))
 
          uFM_all = 0.0_r8
          uFM_sing_inv = 0.0_r8
          uFM_sing_init = 0.0_r8
          u = 0.0_r8
+         nFocal = 0
 
          neq = (2*mpert)*(2*mpert)
          liw = 30
@@ -214,18 +225,18 @@ c-----------------------------------------------------------------------
 !.......................................................................
 !$OMP& SHARED(nIntervals,psiPoints,psiInters,psiDirs,sing,axisPsi,
 !$OMP& tol_nr,neq,lzw,lrw,liw,uFM_all,sTime0,cr,nn,
-!$OMP& asymp_at_sing,calc_delta_prime,integrate_riccati,
+!$OMP& asymp_at_sing,calc_delta_prime,calc_nzero,integrate_riccati,
 !$OMP& riccati_match_hamiltonian_evals,projectionFac,
 !$OMP& uFM_sing_inv,uFM_sing_init,sing_order,outerPsi,psio,scalc,mlow,
 !$OMP& fmats,gmats,kmats,mpert,mband,identityMat,grid_packing,sq,
-!$OMP& u,X0,ric_dt,ric_tol,psi0,psi1,
+!$OMP& u,X0,ric_dt,ric_tol,psi0,psi1,nFocal,
 !$OMP& zIdx,eV,eD,ework,elwork,erwork,einfo,ej)
 !.......................................................................
 !$OMP& FIRSTPRIVATE(uFM,ipert,startPsi,endPsi,iopt,itask,itol,mf,
 !$OMP& istate,rtol,atol0,atol,maxatol,rpar,ipar,iparC,iwork,rwork,zwork)
 !.......................................................................
 !$OMP& PRIVATE(iInterval,i,t0,t1,sTime,fTime,ipert0,ua,ising,
-!$OMP& ipiv,uFMInv,info,uwork,duFM)
+!$OMP& ipiv,uFMInv,info,uwork,duFM,uHatSave,nnegSave)
 !......FROM zvode1.f....................................................
 !$OMP& COPYIN(/ZVOD011/,/ZVOD021/,DBL_ZVODE11,DBL_ZVODE21,
 !$OMP& INT_ZVODE11,INT_ZVODE21)
@@ -417,6 +428,10 @@ c-----------------------------------------------------------------------
                   rwork(5)=axisPsi*1e-3*psiDirs(iInterval)
                   rwork(11)=rwork(5)
                   CALL SYSTEM_CLOCK(COUNT=sTime)
+                  uHatSave = identityMat(:,mpert+1:2*mpert)
+                  !X = 0: its eigenvalues leave 0 in the integration
+                  !direction, not a crossing
+                  nnegSave = MERGE(0,mpert,psiDirs(iInterval) == 1)
                   DO WHILE(psiDirs(iInterval)*startPsi
      $                 < psiDirs(iInterval)*endPsi)
                      rtol(1) = tol_nr
@@ -436,6 +451,14 @@ c-----------------------------------------------------------------------
      $                    rwork,lrw,iwork,liw,ode_nojac,mf,rpar,ipar)
                      IF(istate < 0) CALL program_stop
      $                 ('STRIDE STOP: ZVODE1 integration failure.')
+c-----------------------------------------------------------------------
+c     count the zero crossings of the interval's principal solution
+c     (asymptotic starts: counted in ode_zero_crossings instead).
+c-----------------------------------------------------------------------
+                     IF (calc_nzero .AND. ising == 0)
+     $                    CALL ode_focal_step(uFM(:,mpert+1:2*mpert),
+     $                    uHatSave,nnegSave,psiDirs(iInterval),
+     $                    nFocal(iInterval))
                   ENDDO
                   IF ( grid_packing == "naive" ) THEN
                      CALL SYSTEM_CLOCK(COUNT=fTime)
@@ -1505,4 +1528,267 @@ c-----------------------------------------------------------------------
 c     terminate.
 c-----------------------------------------------------------------------
       END FUNCTION ode_etime
+c-----------------------------------------------------------------------
+c     subprogram 14. ode_zero_crossings.
+c     fixed-boundary (Newcomb) test: zero crossings of the axis solution
+c     Y. In each interval they are those of its principal solution
+c     (nFocal, from ode_run) plus the negative eigenvalues of
+c     dir*X_s^H P12^{-1} X_e (Morse index split, F > 0), with P the
+c     interval's propagator from its start s to its end e. Next to a
+c     singular surface (asymptotic start, P ill-conditioned) Y itself is
+c     integrated. Singular surfaces are crossed as RDCON's
+c     ode_ideal_cross. Called when calc_nzero. Sets nzero.
+c     The Morse index split is Eq. (5.19) of arXiv:2107.01928 [Elyseeva,
+c     Sepitka, Simon Hilscher, J. Dyn. Differ. Equ. 35, 2589 (2023)].
+c-----------------------------------------------------------------------
+c-----------------------------------------------------------------------
+c     declarations.
+c-----------------------------------------------------------------------
+      SUBROUTINE ode_zero_crossings
+         INTEGER :: iInterval,isol,ipert0,jsing,info,istate,nneg,k(1)
+         INTEGER, DIMENSION(2*mpert) :: ipiv
+         INTEGER, DIMENSION(30) :: iwork
+         INTEGER, DIMENSION(1) :: ipar
+         REAL(r8) :: ynorm,t
+         REAL(r8), DIMENSION(1) :: rtol
+         REAL(r8), DIMENSION(mpert) :: evals
+         REAL(r8), DIMENSION(3*mpert-2) :: rwork
+         REAL(r8), DIMENSION(2*mpert,mpert) :: atol
+         REAL(r8), DIMENSION(:), ALLOCATABLE :: zrwork
+         COMPLEX(r8), DIMENSION(1) :: rpar
+         COMPLEX(r8), DIMENSION(2*mpert-1) :: work
+         COMPLEX(r8), DIMENSION(:), ALLOCATABLE :: zwork
+         COMPLEX(r8), DIMENSION(mpert,mpert) :: p12,h
+         COMPLEX(r8), DIMENSION(2*mpert,mpert) :: y,ys,ye
+         COMPLEX(r8), DIMENSION(2*mpert,2*mpert) :: uT
+c-----------------------------------------------------------------------
+c     initialize: q=0 at the axis (as uAxis).
+c-----------------------------------------------------------------------
+         ALLOCATE(zrwork(20+2*mpert*mpert),zwork(30*mpert*mpert))
+         rtol = tol_nr
+         y = 0
+         DO isol = 1,mpert
+            y(isol+mpert,isol) = 1
+         ENDDO
+         nzero = 0
+         DO iInterval = 1,nIntervals
+            jsing = psiInters(iInterval,3)
+            IF (psiInters(iInterval,1) == 2) THEN
+c-----------------------------------------------------------------------
+c     cross the singular surface: keep the resonant xi in one column,
+c     step over the layer, zero the resonant components, then put the
+c     small solution in that column.
+c-----------------------------------------------------------------------
+               ipert0 = scalc(jsing)%sing_col
+               k = MAXLOC(ABS(y(ipert0,:)))
+               DO isol = 1,mpert
+                  IF (isol /= k(1)) y(:,isol) = y(:,isol) -
+     $                 y(:,k(1))*y(ipert0,isol)/y(ipert0,k(1))
+               ENDDO
+               y = MATMUL(uFM_all(:,:,iInterval),y)
+               y(ipert0,:) = 0
+               y(ipert0+mpert,:) = 0
+               y(:,k(1)) = uFM_sing_init(:,ipert0+mpert,jsing,2)
+               CYCLE
+            ELSEIF (jsing /= 0) THEN
+c-----------------------------------------------------------------------
+c     next to a singular surface: integrate Y over the interval and
+c     count its crossings at every step (ode_focal_step).
+c-----------------------------------------------------------------------
+               t = psiPoints(iInterval,1)
+               ys = y
+               nneg = ode_nneg(y)
+               istate = 1
+               iwork = 0
+               zrwork = 0
+               zrwork(1) = psiPoints(iInterval,2)
+               zrwork(5) = MIN(axisPsi*1e-3,ABS(t-sing(jsing)%psifac))
+               DO WHILE(t < psiPoints(iInterval,2))
+                  DO isol = 1,mpert
+                     atol(:,isol) = MAXVAL(ABS(y(:,isol)))*rtol(1)
+                  ENDDO
+                  CALL ZVODE1(sing_derFM,2*mpert*mpert,y,t,
+     $                 psiPoints(iInterval,2),2,rtol,atol,5,istate,1,
+     $                 zwork,SIZE(zwork),zrwork,SIZE(zrwork),iwork,30,
+     $                 ode_nojac,10,rpar,ipar)
+                  IF(istate < 0) CALL program_stop
+     $              ('STRIDE STOP: ode_zero_crossings ZVODE1 failure.')
+                  CALL ode_focal_step(y,ys,nneg,1,nzero)
+               ENDDO
+            ELSE
+c-----------------------------------------------------------------------
+c     Y at the integration's start and end (y is at the left edge).
+c-----------------------------------------------------------------------
+               IF (psiDirs(iInterval) == 1) THEN
+                  ys = y
+                  ye = MATMUL(uFM_all(:,:,iInterval),ys)
+               ELSE
+                  ye = y
+                  ys = y
+                  uT = uFM_all(:,:,iInterval)
+                  CALL zgesv(2*mpert,mpert,uT,2*mpert,ipiv,ys,2*mpert,
+     $                 info)
+               ENDIF
+c-----------------------------------------------------------------------
+c     add the crossings of Y beyond those of the principal solution
+c     (columns normalized: their scales span many orders near the axis).
+c-----------------------------------------------------------------------
+               DO isol = 1,mpert
+                  ynorm = SQRT(SUM(ABS(ys(:,isol))**2))
+                  ys(:,isol) = ys(:,isol)/ynorm
+                  ye(:,isol) = ye(:,isol)/ynorm
+               ENDDO
+               p12 = uFM_all(1:mpert,mpert+1:2*mpert,iInterval)
+               h = ye(1:mpert,:)
+               CALL zgesv(mpert,mpert,p12,mpert,ipiv,h,mpert,info)
+               h = MATMUL(CONJG(TRANSPOSE(ys(1:mpert,:))),h)
+               h = psiDirs(iInterval)*(h+CONJG(TRANSPOSE(h)))/2
+               CALL zheev('N','U',mpert,h,mpert,evals,work,2*mpert-1,
+     $              rwork,info)
+               nzero = nzero+nFocal(iInterval)+COUNT(evals < 0)
+               y = MERGE(ye,ys,psiDirs(iInterval) == 1)
+            ENDIF
+c-----------------------------------------------------------------------
+c     renormalize y, now at the right edge (the counts do not change).
+c-----------------------------------------------------------------------
+            uT = 0
+            uT(:,mpert+1:2*mpert) = y
+            CALL ode_fixup(uT)
+            y = uT(:,mpert+1:2*mpert)
+         ENDDO
+         DEALLOCATE(zrwork,zwork)
+c-----------------------------------------------------------------------
+c     terminate.
+c-----------------------------------------------------------------------
+      RETURN
+      END SUBROUTINE ode_zero_crossings
+c-----------------------------------------------------------------------
+c     subprogram 15. ode_focal_step.
+c     one ODE step of a solution uHat (uHatSave and nnegSave: the
+c     previous step). A zero crossing moves an eigenvalue of X U^-1
+c     up through 0 (F > 0); a passage through +-inf (det U = 0) also
+c     changes the number of its negative eigenvalues (ode_nneg). Where
+c     that number changes, the eigenvalues e of both steps, placed on
+c     the circle at 2 atan(e) (0 and +-inf opposite), are matched by
+c     the cyclic shift that moves them least: a matched pair whose
+c     shorter arc passes through 0 is a crossing (downward: -1), one
+c     through pi a passage. Unlike the sign of the smallest-|e|
+c     eigenvalue, this does not miss a crossing while another
+c     eigenvalue stays nearer 0. Adds the crossings to nfoc.
+c-----------------------------------------------------------------------
+c-----------------------------------------------------------------------
+c     declarations.
+c-----------------------------------------------------------------------
+      SUBROUTINE ode_focal_step(uHat,uHatSave,nnegSave,dir,nfoc)
+         COMPLEX(r8), DIMENSION(2*mpert,mpert), INTENT(IN) :: uHat
+         COMPLEX(r8), DIMENSION(2*mpert,mpert), INTENT(INOUT) ::
+     $        uHatSave
+         INTEGER, INTENT(INOUT) :: nnegSave,nfoc
+         INTEGER, INTENT(IN) :: dir
+
+         INTEGER :: nneg,i,k,kBest
+         REAL(r8) :: cost,costBest,e0,e1
+         REAL(r8), DIMENSION(mpert) :: a,aSave,d
+c-----------------------------------------------------------------------
+c     match the two steps' eigenvalues and count the arcs through 0.
+c-----------------------------------------------------------------------
+         nneg = ode_nneg(uHat)
+         IF (nneg /= nnegSave) THEN
+            CALL ode_revals(uHatSave,aSave)
+            CALL ode_revals(uHat,a)
+            aSave = 2*ATAN(aSave)
+            a = 2*ATAN(a)
+            costBest = HUGE(costBest)
+            DO k = -ABS(nneg-nnegSave)-1,ABS(nneg-nnegSave)+1
+               d = ABS(a-CSHIFT(aSave,-k))
+               cost = SUM(MIN(d,twopi-d))
+               IF (cost < costBest) THEN
+                  costBest = cost
+                  kBest = k
+               ENDIF
+            ENDDO
+            DO i = 1,mpert
+               e0 = aSave(MODULO(i-kBest-1,mpert)+1)
+               e1 = a(i)
+               IF (e0 < 0 .AND. e1 >= 0 .AND. e1-e0 < pi)
+     $              nfoc = nfoc+dir
+               IF (e0 >= 0 .AND. e1 < 0 .AND. e0-e1 < pi)
+     $              nfoc = nfoc-dir
+            ENDDO
+         ENDIF
+         uHatSave = uHat
+         nnegSave = nneg
+c-----------------------------------------------------------------------
+c     terminate.
+c-----------------------------------------------------------------------
+      RETURN
+      END SUBROUTINE ode_focal_step
+c-----------------------------------------------------------------------
+c     subprogram 16. ode_nneg.
+c     the number of negative eigenvalues of U^H X (LDL^H; a 2x2 pivot
+c     block has one), the same as of X U^-1 (congruent).
+c-----------------------------------------------------------------------
+c-----------------------------------------------------------------------
+c     declarations.
+c-----------------------------------------------------------------------
+      FUNCTION ode_nneg(y)
+         COMPLEX(r8), DIMENSION(2*mpert,mpert), INTENT(IN) :: y
+         INTEGER :: ode_nneg
+
+         INTEGER :: info,k
+         INTEGER, DIMENSION(mpert) :: ipiv
+         COMPLEX(r8), DIMENSION(64*mpert) :: work
+         COMPLEX(r8), DIMENSION(mpert,mpert) :: h
+c-----------------------------------------------------------------------
+c     factor and count.
+c-----------------------------------------------------------------------
+         h = MATMUL(CONJG(TRANSPOSE(y(mpert+1:2*mpert,:))),y(1:mpert,:))
+         CALL zhetrf('U',mpert,h,mpert,ipiv,work,64*mpert,info)
+         ode_nneg = 0
+         k = 1
+         DO WHILE (k <= mpert)
+            IF (ipiv(k) > 0) THEN
+               IF (REAL(h(k,k)) < 0) ode_nneg = ode_nneg+1
+               k = k+1
+            ELSE
+               ode_nneg = ode_nneg+1
+               k = k+2
+            ENDIF
+         ENDDO
+c-----------------------------------------------------------------------
+c     terminate.
+c-----------------------------------------------------------------------
+      END FUNCTION ode_nneg
+c-----------------------------------------------------------------------
+c     subprogram 17. ode_revals.
+c     the eigenvalues, ascending, of the inverse plasma response matrix
+c     X U^-1 (RDCON's crit is the one of smallest magnitude).
+c-----------------------------------------------------------------------
+c-----------------------------------------------------------------------
+c     declarations.
+c-----------------------------------------------------------------------
+      SUBROUTINE ode_revals(y,evals)
+         COMPLEX(r8), DIMENSION(2*mpert,mpert), INTENT(IN) :: y
+         REAL(r8), DIMENSION(mpert), INTENT(OUT) :: evals
+
+         INTEGER :: info
+         INTEGER, DIMENSION(mpert) :: ipiv
+         REAL(r8), DIMENSION(3*mpert-2) :: rwork
+         COMPLEX(r8), DIMENSION(2*mpert-1) :: work
+         COMPLEX(r8), DIMENSION(mpert,mpert) :: wp,temp
+c-----------------------------------------------------------------------
+c     compute and diagonalize the inverse plasma response matrix.
+c-----------------------------------------------------------------------
+         wp = CONJG(TRANSPOSE(y(1:mpert,:)))
+         temp = CONJG(TRANSPOSE(y(mpert+1:2*mpert,:)))
+         CALL zgetrf(mpert,mpert,temp,mpert,ipiv,info)
+         CALL zgetrs('N',mpert,mpert,temp,mpert,ipiv,wp,mpert,info)
+         wp = (wp+CONJG(TRANSPOSE(wp)))/2
+         CALL zheev('N','U',mpert,wp,mpert,evals,work,2*mpert-1,rwork,
+     $        info)
+c-----------------------------------------------------------------------
+c     terminate.
+c-----------------------------------------------------------------------
+      RETURN
+      END SUBROUTINE ode_revals
       END MODULE stride_ode_mod
