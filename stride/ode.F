@@ -474,12 +474,16 @@ c-----------------------------------------------------------------------
 c     declarations.
 c-----------------------------------------------------------------------
       SUBROUTINE ode_set_intervals
-         INTEGER :: i, j, jsing, iS, nIntervalsMin
+         INTEGER :: i, j, k, jsing, iS, nIntervalsMin
          INTEGER, PARAMETER :: nAxisMin = 8
+         REAL(r8), PARAMETER :: growthBreak = 1e7, growthTarget = 1e4
          INTEGER :: newItvls, cumulItvls, innerItvls, nbad
          INTEGER :: minItvls, restItvls
          REAL(r8) :: s1, s2, sLast, alpha
          REAL(r8), DIMENSION(:), ALLOCATABLE :: aT
+         REAL(r8), DIMENSION(:,:), ALLOCATABLE :: pts
+         INTEGER, DIMENSION(:), ALLOCATABLE :: nPieces
+         INTEGER, DIMENSION(:,:), ALLOCATABLE :: ints
          LOGICAL, DIMENSION(:), ALLOCATABLE :: aMask
          CHARACTER(140) :: message
 c-----------------------------------------------------------------------
@@ -713,6 +717,44 @@ c-----------------------------------------------------------------------
             CALL program_stop("Cannot recognize grid_packing "//
      $           grid_type)
          END SELECT
+c-----------------------------------------------------------------------
+c     across an interval the highest harmonic outgrows the lowest by
+c     its psi ratio to the |m|/2, and beyond growthBreak round-off
+c     swamps the low harmonics (the first interval, from U1 = 0 at the
+c     axis, excepted). Then split every interval beyond growthTarget
+c     into the fewest of equal psi ratio within it.
+c-----------------------------------------------------------------------
+         nPieces = MAX(1, CEILING(MAX(-mlow,mhigh)/2.0_r8*
+     $        LOG(psiPoints(1:nIntervals,2)/psiPoints(1:nIntervals,1))
+     $        /LOG(growthTarget)))
+         IF (MAX(-mlow,mhigh)*MAXVAL(LOG(psiPoints(2:nIntervals,2)/
+     $        psiPoints(2:nIntervals,1))) > 2*LOG(growthBreak)) THEN
+            WRITE(*,'(1x,a,i4,a)') "Splitting ",COUNT(nPieces > 1),
+     $           " intervals at equal psi ratios"
+            ALLOCATE(pts(SUM(nPieces),2), ints(SUM(nPieces),3))
+            ints = 0
+            j = 0
+            DO i = 1,nIntervals
+               pts(j+1,1) = psiPoints(i,1)
+               DO k = 1,nPieces(i)-1
+                  pts(j+k,2) = psiPoints(i,1)*(psiPoints(i,2)/
+     $                 psiPoints(i,1))**(REAL(k,r8)/nPieces(i))
+                  pts(j+k+1,1) = pts(j+k,2)
+               ENDDO
+               pts(j+nPieces(i),2) = psiPoints(i,2)
+               ints(j+1,1) = psiInters(i,1)
+               ints(j+nPieces(i),2) = psiInters(i,2)
+               IF (psiInters(i,1) > 0) ints(j+1,3) = psiInters(i,3)
+               IF (psiInters(i,2) > 0) ints(j+nPieces(i),3) =
+     $              psiInters(i,3)
+               j = j+nPieces(i)
+            ENDDO
+            nIntervals = j
+            CALL MOVE_ALLOC(pts,psiPoints)
+            CALL MOVE_ALLOC(ints,psiInters)
+            DEALLOCATE(psiDirs)
+            ALLOCATE(psiDirs(nIntervals))
+         ENDIF
 c-----------------------------------------------------------------------
 c     error-check for sufficient # of intervals.
 c-----------------------------------------------------------------------
