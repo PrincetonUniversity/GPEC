@@ -644,8 +644,17 @@ module pitch_integration
                 if(debug) print *,"   - old j,k = ",j,k
                 k = pitch_record(m)%psi_index
                 j = pitch_record(m)%ell_index
-                if(psi/=pitch_record(m)%psi(k) .or. k==0) k = k+1
-                if(ell/=pitch_record(m)%ell(j) .or. j==0) j = mod(j,nell_out)+1
+                ! test the zero index separately, since .or. need not short-circuit
+                if(k==0)then
+                    k = 1
+                elseif(psi/=pitch_record(m)%psi(k))then
+                    k = k+1
+                endif
+                if(j==0)then
+                    j = 1
+                elseif(ell/=pitch_record(m)%ell(j))then
+                    j = mod(j,nell_out)+1
+                endif
                 if(debug) print *,"   - new j,k = ",j,k
                 ! force fail if buggy
                 if(k>npsi_out)then

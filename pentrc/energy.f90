@@ -515,15 +515,28 @@ module energy_integration
                 k = energy_record(m)%psi_index
                 j = energy_record(m)%ell_index
                 i = energy_record(m)%lambda_index
-                if(psi/=energy_record(m)%psi(k) .or. k==0) k = k+1
-                if(ell/=energy_record(m)%ell(j) .or. j==0) j = mod(j,nell_out)+1
-                if(lambda/=energy_record(m)%lambda(i,j,k) .or. i==0) i = mod(i,nlambda_out)+1
-                if(debug) print *,"   - new i,j,k = ",i,j,k
+                ! test the zero index separately, since .or. need not short-circuit
+                if(k==0)then
+                    k = 1
+                elseif(psi/=energy_record(m)%psi(k))then
+                    k = k+1
+                endif
                 ! force fail if buggy
                 if(k>npsi_out)then
                     print *,"ERROR: Too many psi energy records for method "//trim(method)
                     stop
                 endif
+                if(j==0)then
+                    j = 1
+                elseif(ell/=energy_record(m)%ell(j))then
+                    j = mod(j,nell_out)+1
+                endif
+                if(i==0)then
+                    i = 1
+                elseif(lambda/=energy_record(m)%lambda(i,j,k))then
+                    i = mod(i,nlambda_out)+1
+                endif
+                if(debug) print *,"   - new i,j,k = ",i,j,k
                 ! fill in new profiles
                 energy_record(m)%fs(:,:,i,j,k) = fs(:,:)
                 energy_record(m)%lambda(i,j,k) = lambda
