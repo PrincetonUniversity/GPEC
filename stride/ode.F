@@ -896,8 +896,10 @@ c-----------------------------------------------------------------------
       CALL SYSTEM_CLOCK(COUNT=sTime)
       CALL SYSTEM_CLOCK(COUNT_RATE=cr)
 
-      !Initialize u_tot with uAxis, which maps: axis => midpt1
-      u_tot = uAxis
+      !Initialize u_tot with uAxis, which maps: axis => midpt1. Its
+      !columns are kept normalized: they grow like the highest
+      !harmonic and would overflow, and W_p does not depend on them.
+      u_tot = uAxisD
       m2 = 2*mpert
       !Loop over each singular surface.
       DO jsing = 1,msing
@@ -980,7 +982,8 @@ c-----------------------------------------------------------------------
          !Multiply by the right-side (of psi_s) fundamental matrix.
          tM = u_tot
          CALL ZGEMM('N','N',m2,m2,m2,one_c,A,m2,tM,m2,zero_c,u_tot,m2)
-         CALL ode_fixup(u_tot)
+         CALL ode_fixup(u_tot,tM)
+         u_tot = tM
       ENDDO
 c-----------------------------------------------------------------------
 c     save the final fundamental matrix (for mpert modes) to array u.
