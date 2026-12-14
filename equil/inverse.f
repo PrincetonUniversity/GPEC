@@ -195,8 +195,8 @@ c-----------------------------------------------------------------------
             rfac=SQRT(rz_in%f(1))
             r=ro+rfac*COS(twopi*(theta+rz_in%f(2)))
             jacfac=rz_in%fx(1)*(1+rz_in%fy(2))-rz_in%fy(1)*rz_in%fx(2)
-            w11=(1+rz_in%fy(2))*twopi**2*rfac/jacfac
-            w12=-rz_in%fy(1)*pi/(rfac*jacfac)
+            w11=2*(1+rz_in%fy(2))*rfac/jacfac
+            w12=-rz_in%fy(1)/(twopi*rfac*jacfac)
             bp=psio*SQRT(w11*w11+w12*w12)/r
             bt=sq_in%f(1)/r
             b=SQRT(bp*bp+bt*bt)
@@ -535,8 +535,8 @@ c-----------------------------------------------------------------------
             r=rz_in%f(5)
             jacfac=rz_in%fx(1)*(1+rz_in%fy(2))-rz_in%fy(1)*rz_in%fx(2)
 ccc            jacfac=rz_in%f(4)
-            w11=(1+rz_in%fy(2))*twopi**2*rfac/jacfac
-            w12=-rz_in%fy(1)*pi/(rfac*jacfac)
+            w11=2*(1+rz_in%fy(2))*rfac/jacfac
+            w12=-rz_in%fy(1)/(twopi*rfac*jacfac)
             bp=psio*SQRT(w11*w11+w12*w12)/r
             bt=sq_in%f(1)/r
             b=SQRT(bp*bp+bt*bt)
