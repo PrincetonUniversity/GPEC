@@ -1668,9 +1668,11 @@ c     one ODE step of a solution uHat (uHatSave and nnegSave: the
 c     previous step). A zero crossing moves an eigenvalue of X U^-1
 c     up through 0 (F > 0); a passage through +-inf (det U = 0) also
 c     changes the number of its negative eigenvalues (ode_nneg). Where
-c     that number changes, the eigenvalues e of both steps, placed on
-c     the circle at 2 atan(e) (0 and +-inf opposite), are matched by
-c     the cyclic shift that moves them least: a matched pair whose
+c     that number changes, the eigenvalues e of both steps, as W_p^-1
+c     (psio**2 X U^-1, so that the test does not depend on the flux
+c     scale) and placed on the circle at 2 atan(e) (0 and +-inf
+c     opposite), are matched by the cyclic shift that moves them
+c     least: a matched pair whose
 c     shorter arc passes through 0 is a crossing (downward: -1), one
 c     through pi a passage. Unlike the sign of the smallest-|e|
 c     eigenvalue, this does not miss a crossing while another
@@ -1696,8 +1698,8 @@ c-----------------------------------------------------------------------
          IF (nneg /= nnegSave) THEN
             CALL ode_revals(uHatSave,aSave)
             CALL ode_revals(uHat,a)
-            aSave = 2*ATAN(aSave)
-            a = 2*ATAN(a)
+            aSave = 2*ATAN(aSave*psio**2)
+            a = 2*ATAN(a*psio**2)
             costBest = HUGE(costBest)
             DO k = -ABS(nneg-nnegSave)-1,ABS(nneg-nnegSave)+1
                d = ABS(a-CSHIFT(aSave,-k))
